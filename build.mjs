@@ -1,7 +1,7 @@
 // Puts the whole site in _site/, including the face model and Python itself,
 // so the live page never has to ask another server for anything.
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
 const MODEL_SHA256 = '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff'
@@ -9,6 +9,15 @@ const MODEL_SHA256 = '64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e
 rmSync('_site', { recursive: true, force: true })
 mkdirSync('_site/vendor', { recursive: true })
 cpSync('src', '_site', { recursive: true, filter: f => !f.includes('__pycache__') })
+
+// Browsers keep files for a while, so an update could mix old and new ones.
+// Naming each of our files with a version makes every page load a matching set.
+const ours = readdirSync('_site').filter(f => /\.(js|py|css|html)$/.test(f)).sort()
+const version = createHash('sha256').update(ours.map(f => readFileSync(`_site/${f}`)).join('\n')).digest('hex').slice(0, 10)
+for (const f of ours.filter(f => /\.(js|html)$/.test(f))) {
+  const text = readFileSync(`_site/${f}`, 'utf8')
+  writeFileSync(`_site/${f}`, text.replace(/(['"])((?:\.\/)?(?:app|draw|face|lab|voice)\.js|facs\.py|style\.css)\1/g, `$1$2?v=${version}$1`))
+}
 
 const take = {
   '@mediapipe/tasks-vision': ['vision_bundle.mjs', 'wasm/vision_wasm_internal.js', 'wasm/vision_wasm_internal.wasm'],
