@@ -1,0 +1,17 @@
+{
+  "name": "straight-face",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && npx --yes serve@14 _site",
+    "test": "python3 -m unittest discover tests"
+  },
+  "dependencies": {
+    "@fontsource-variable/rubik": "5.2.8",
+    "@fontsource/bowlby-one": "5.2.8",
+    "@mediapipe/tasks-vision": "0.10.21",
+    "pyodide": "0.28.3"
+  }
+}
