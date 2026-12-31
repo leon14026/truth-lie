@@ -143,6 +143,55 @@ class Learning(unittest.TestCase):
         self.assertGreater(m.judge_set(["0", "1", "2"])["shares"][2], before)
 
 
+def speak(m, name, phase, hz, clip=None, seed=1, act=lambda t: {}):
+    rng = random.Random(seed)
+    m.begin(name, phase)
+    for i in range(360):
+        t = i / 30
+        on = t > 1 and t % 3 < 2.4
+        m.push(t, face(rng, t, **act(t)), None, [-25 if on else -70, hz * rng.uniform(0.98, 1.02) if on else None])
+    return m.finish(clip)
+
+
+class Voice(unittest.TestCase):
+    def test_higher_pitch_raises_only_the_voice_score(self):
+        m = facs.Machine(NAMES)
+        self.assertTrue(speak(m, "Ada", "warmup", 120)["voice"])
+        speak(m, "Ada", "answer", 140, "hi")
+        x = m.clips["hi"]["x"]
+        self.assertGreater(x["pitch"], 0.7)
+        self.assertAlmostEqual(x["pause"], 0, delta=0.05)
+        out = m.bench("hi", True)
+        self.assertGreater(out["scores"]["voice"], 0.6)
+        self.assertAlmostEqual(out["scores"]["face"], 0.5, delta=0.06)
+
+    def test_silence_gives_no_voice_call(self):
+        m = ready()
+        play(m, "Ada", "answer", clip="a")
+        m.bench("a", False)
+        self.assertEqual(m.report()["voice"]["n"], 0)
+
+
+class Bench(unittest.TestCase):
+    def test_guess_is_made_before_learning_and_undo_restores(self):
+        m = ready()
+        play(m, "Ada", "answer", clip="a", act=happy)
+        first = m.bench("a", True)["scores"]
+        self.assertEqual(first["learned"], first["both"])
+        after_one = dict(m.player("Ada")["w"])
+        m.bench("a", True)
+        m.undo()
+        self.assertEqual(len(m.log), 1)
+        for k, w in after_one.items():
+            self.assertAlmostEqual(m.player("Ada")["w"][k], w)
+        self.assertEqual(m.report()["both"]["right"], 0)
+
+    def test_wilson_range(self):
+        lo, hi = facs.wilson(7, 10)
+        self.assertAlmostEqual(lo, 0.397, places=2)
+        self.assertAlmostEqual(hi, 0.892, places=2)
+
+
 class Door(unittest.TestCase):
     def test_json_round_trip(self):
         aus = json.loads(facs.call("start", json.dumps([NAMES])))

@@ -25,11 +25,16 @@ Video is read in the browser tab and never recorded, saved or sent. The build bu
 | `src/face.js` | Loads MediaPipe Face Landmarker and Pyodide, reads the camera, and fakes the demo face. |
 | `src/draw.js` | The cartoon suspect, the face outline and the chart paper. |
 | `src/app.js` | Players, rounds, votes, scores and the reveal. |
+| `src/lab.html`, `src/lab.js`, `src/voice.js` | The accuracy lab, and loudness and pitch from the microphone. |
 | `build.mjs` | Collects everything into `_site/` and checks the face model's hash. |
 
 The guess is a logistic regression: add up weight times feature, then squash to a number between 0 and 1. After each reveal, one step of gradient descent adjusts that player's weights.
 
 AU6 (cheeks up) is left out because the face model hardly ever reports it. AU7 (lids tight) stands in for smiles that reach the eyes.
+
+## Accuracy lab
+
+`/lab.html` is a bare test page using camera and microphone. Record a baseline, then clips labelled truth or lie. It guesses before it learns from each clip, and reports hit rates for face only, voice only, both, and learned weights, with a 95% range. Clips can be downloaded as CSV.
 
 ## Run it yourself
 

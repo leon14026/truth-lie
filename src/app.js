@@ -342,11 +342,11 @@ function weights() {
   const sel = $('whose'), was = sel.value
   sel.innerHTML = '<option value="">Starting weights</option>' + g.players.map(p => `<option>${esc(p.name)}</option>`).join('')
   if (g.players.some(p => p.name === was)) sel.value = was
-  let rows
-  try { rows = py('table', sel.value || null) } catch (e) { return pythonBroke(e) }
+  let rows // the game has no microphone yet, so voice cues stay in the lab
+  try { rows = py('table', sel.value || null).filter(r => r.code !== 'voice') } catch (e) { return pythonBroke(e) }
   $('weights').innerHTML = rows.map(r => {
     const x = Math.max(-1, Math.min(1, r.now / 0.35)) * 50
-    return `<li><span>${esc(r.label)}<small>${esc(r.code)}, ${r.d === null ? 'no studies, learned only' : `published effect ${r.d.toFixed(2)}`}</small></span><div role="img" aria-label="${r.now.toFixed(2)}"><i style="${x < 0 ? `right:50%;background:var(--truth)` : `left:50%;background:var(--lie)`};width:${Math.abs(x)}%"></i></div></li>`
+    return `<li><span>${esc(r.label)}<small>${esc(r.code)}, ${r.d === null ? 'no studies, learned only' : r.d === 0 ? 'studies found next to nothing' : `published effect ${r.d.toFixed(2)}`}</small></span><div role="img" aria-label="${r.now.toFixed(2)}"><i style="${x < 0 ? `right:50%;background:var(--truth)` : `left:50%;background:var(--lie)`};width:${Math.abs(x)}%"></i></div></li>`
   }).join('')
 }
 

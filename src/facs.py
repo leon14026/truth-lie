@@ -56,7 +56,8 @@ IX = {code: i for i, code in enumerate(CODES)}
 # key, label, code, published effect size d, number of studies k.
 # d and k: DePaulo et al. (2003), "Cues to deception", Psychological Bulletin.
 # d is "how much more of this in lies than in truths", in standard deviations.
-# 0.2 is usually called small. Features with None have no figure behind them:
+# 0.2 is usually called small. 0.0 means studies found next to nothing (0.05 or
+# less), so the cue starts at zero. Features with None have no figure behind them:
 # they start at zero and only count once the machine has learned them from you.
 
 FEATURES = [
@@ -66,13 +67,19 @@ FEATURES = [
     ("press", "Lips pressed", "AU24", 0.16, 4),
     ("busy", "Busy face overall", "all", 0.12, 3),
     ("blink", "Blinking more", "AU45", 0.07, 17),
-    ("brow_down", "Brow down", "AU4", 0.04, 5),
-    ("stretch", "Lips stretched", "AU20", 0.04, 4),
-    ("away", "Looking away", "AU61-64", 0.03, 6),
-    ("brow_up", "Inner brow up", "AU1", 0.01, 5),
+    ("brow_down", "Brow down", "AU4", 0.0, 5),
+    ("stretch", "Lips stretched", "AU20", 0.0, 4),
+    ("away", "Looking away", "AU61-64", 0.0, 6),
+    ("brow_up", "Inner brow up", "AU1", 0.0, 5),
     ("flash", "Flashes under half a second", "any", None, 0),
     ("lopsided", "Lopsided mouth", "AU12/14", None, 0),
+    ("pitch", "Higher voice", "voice", 0.21, 12),
+    ("wobble", "Pitch moves around", "voice", None, 0),
+    ("pause", "More silence", "voice", 0.0, 15),
+    ("latency", "Slow to start", "voice", 0.0, 32),
+    ("loud", "Louder", "voice", 0.0, 5),
 ]
+VOICE = {f[0] for f in FEATURES if f[2] == "voice"}
 KEYS = [f[0] for f in FEATURES]
 LABEL = {f[0]: (f[1], f[2]) for f in FEATURES}
 
@@ -147,7 +154,8 @@ def spread(xs):
 class Baseline:
     """What this face does when nothing is at stake."""
 
-    def __init__(self, frames):
+    def __init__(self, frames, voice=()):
+        self.voice = listen(voice)
         cols = list(zip(*(f["au"] for f in frames)))
         self.mean = [mean(c) for c in cols]
         self.sd = [spread(c) for c in cols]
@@ -166,6 +174,39 @@ class Baseline:
         if CODES[i] == "AU45":
             return 0.35
         return (self.mean[i] + self.on(i)) / 2
+
+
+def listen(voice):
+    """Voice measurements from (time, loudness in dB, pitch in Hz or None) samples."""
+    if len(voice) < 20:
+        return None
+    start = voice[0][0]
+    voice = [v for v in voice if v[0] - start > 0.35]  # skip the start beep
+    if not voice:
+        return None
+    floor = sorted(v[1] for v in voice)[len(voice) // 10]
+    talk = [v for v in voice if v[1] > max(-55, min(floor + 10, -30))]
+    notes = [12 * math.log2(v[2]) for v in talk if v[2]]  # semitones
+    if len(notes) < 15:
+        return None
+    first, last = talk[0][0], talk[-1][0]
+    inside = [v for v in voice if first <= v[0] <= last]
+    mid = median(notes)
+    return {
+        "pitch": mid,
+        "wobble": median([abs(n - mid) for n in notes]),
+        "pause": 1 - len(talk) / len(inside),
+        "latency": first - start,
+        "loud": mean([v[1] for v in talk]),
+    }
+
+
+def voice_features(voice, base):
+    v, b = listen(voice), base.voice
+    if not v or not b:
+        return {k: 0.0 for k in VOICE}
+    scale = {"pitch": 3, "wobble": 1.5, "pause": 0.4, "latency": 2, "loud": 8}
+    return {k: clamp((v[k] - b[k]) / scale[k]) for k in VOICE}
 
 
 class Spotter:
@@ -231,7 +272,7 @@ def summarise(frames, base):
     }
 
 
-def features(frames, base):
+def features(frames, base, voice=()):
     """Each feature runs from -1 (much less than the warm-up) to 1 (much more)."""
     s, b = summarise(frames, base), base.stats
 
@@ -253,6 +294,7 @@ def features(frames, base):
         "flash": clamp((s["flash"] - b["flash"]) / 4),
         "lopsided": clamp((s["lop"] - base.lop) / 0.15),
     }
+    x.update(voice_features(voice, base))
     return x, s
 
 
@@ -267,6 +309,7 @@ class Machine:
         self.drama = 8.0
         self.players = {}
         self.clips = {}
+        self.log = []
         self.begin(None, "idle")
 
     def player(self, name):
@@ -276,13 +319,18 @@ class Machine:
 
     def begin(self, name, phase):
         self.name, self.phase = name, phase
-        self.frames, self.seen, self.level = [], 0, 0.0
+        self.frames, self.voice, self.seen, self.level = [], [], 0, 0.0
         base = self.players.get(name, {}).get("base")
         self.spotter = Spotter(base) if base and phase == "answer" else None
 
-    def push(self, t, values, matrix=None):
-        """One video frame in, live readings out. values is None if no face was found."""
+    def push(self, t, values, matrix=None, voice=None):
+        """One video frame in, live readings out. values is None if no face was found.
+
+        voice is [loudness in dB, pitch in Hz or None], if there is a microphone.
+        """
         self.seen += 1
+        if voice and self.phase != "idle":
+            self.voice.append((t, voice[0], voice[1]))
         if values is None:
             return {"face": False}
         f = self.reader.frame(t, values, matrix)
@@ -302,11 +350,13 @@ class Machine:
         enough = len(self.frames) >= 20 and cover >= 0.5
         out = {"ok": enough, "cover": cover, "frames": len(self.frames)}
         if enough and self.phase == "warmup":
-            self.player(self.name)["base"] = base = Baseline(self.frames)
+            self.player(self.name)["base"] = base = Baseline(self.frames, self.voice)
+            out["voice"] = base.voice is not None
             out["blink"] = base.stats["blink"]
         elif enough and self.phase == "answer":
             base = self.player(self.name)["base"]
-            x, s = features(self.frames, base)
+            x, s = features(self.frames, base, self.voice)
+            out["voice"] = listen(self.voice) is not None
             self.clips[clip] = {"name": self.name, "x": x}
             out["flashes"] = sum(e["flash"] for e in s["events"])
             out["events"] = len(s["events"])
@@ -377,12 +427,69 @@ class Machine:
         errors = [(1 if i == lie else 0) - s for i, s in enumerate(shares)]
         return self.nudge(self.clips[clips[0]]["name"], self.compare(clips), errors)
 
+    # -- measuring accuracy (the lab page)
+
+    def peek(self):
+        """Dials for the answer so far, from the starting weights."""
+        base = self.players.get(self.name, {}).get("base")
+        if not base or len(self.frames) < 20:
+            return None
+        x, _ = features(self.frames, base, self.voice)
+        return {"x": x, "suspicion": self.fixed(x)}
+
+    def fixed(self, x, keys=KEYS):
+        return sigmoid(self.drama * sum(PRIOR[k] * x[k] for k in keys))
+
+    def bench(self, clip, lied):
+        """Guess first, then learn, so no clip is ever scored by weights that saw it."""
+        x = self.clips[clip]["x"]
+        scores = {
+            "both": self.fixed(x),
+            "face": self.fixed(x, [k for k in KEYS if k not in VOICE]),
+            "voice": self.fixed(x, VOICE),
+            "learned": self.judge(clip)["suspicion"],
+        }
+        self.learn(clip, lied)
+        self.log.append({"name": self.clips[clip]["name"], "lied": lied, "scores": scores, "x": x})
+        return self.log[-1]
+
+    def undo(self):
+        """Drop the last clip and rebuild that player's weights from what is left."""
+        if self.log:
+            name = self.log.pop()["name"]
+            self.player(name)["w"] = dict(PRIOR)
+            for row in self.log:
+                if row["name"] == name:
+                    w = self.player(name)["w"]
+                    p = sigmoid(sum(self.pull(w, row["x"]).values()))
+                    self.nudge(name, [row["x"]], [(1 if row["lied"] else 0) - p])
+
+    def report(self):
+        out = {}
+        for how in ("both", "face", "voice", "learned"):
+            calls = [(r["scores"][how], r["lied"]) for r in self.log if abs(r["scores"][how] - 0.5) > 1e-9]
+            right = sum((p > 0.5) == lied for p, lied in calls)
+            out[how] = {"right": right, "n": len(calls), "range": wilson(right, len(calls)),
+                        "lies_caught": sum(p > 0.5 and lied for p, lied in calls), "lies": sum(l for _, l in calls),
+                        "false_alarms": sum(p > 0.5 and not lied for p, lied in calls), "truths": sum(not l for _, l in calls)}
+        return out
+
     def table(self, name=None):
         w = self.players.get(name, {}).get("w", PRIOR)
         return [
-            {"label": label, "code": code, "d": d, "k": k, "start": PRIOR[key], "now": w[key]}
+            {"key": key, "label": label, "code": code, "d": d, "k": k, "start": PRIOR[key], "now": w[key]}
             for key, label, code, d, k in FEATURES
         ]
+
+
+def wilson(right, n):
+    """95% range for the true hit rate (Wilson interval): wide with few clips."""
+    if not n:
+        return None
+    z, p = 1.96, right / n
+    mid = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return [max(0.0, mid - half), min(1.0, mid + half)]
 
 
 # ---------------------------------------------------- the door to the web page
